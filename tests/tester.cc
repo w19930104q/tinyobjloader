@@ -4209,6 +4209,133 @@ void test_loadobjopt_mixed_line_endings() {
   TEST_CHECK(shapes[0].mesh.indices.size() == 6);  // 2 triangles * 3
 }
 
+// 负索引与材质组切换后三角形仍引用同一顶点身份
+// Verify: loading the same model twice produces identical triangle-level
+// vertex/normal/texcoord indices and material IDs, even when negative
+// indices are mixed with `o` and `usemtl` switches.
+void test_negative_index_usemtl_o_identity() {
+  const char *model_path = "../models/negative-index-usemtl-o.obj";
+
+  // ---- First load ----
+  tinyobj::attrib_t attrib1;
+  std::vector<tinyobj::shape_t> shapes1;
+  std::vector<tinyobj::material_t> materials1;
+  std::string warn1, err1;
+  bool ret1 = tinyobj::LoadObj(&attrib1, &shapes1, &materials1,
+                               &warn1, &err1, model_path, gMtlBasePath);
+  TEST_CHECK(ret1 == true);
+  if (!ret1) {
+    std::cerr << "ERR load1: " << err1 << std::endl;
+    return;
+  }
+
+  // ---- Second load (reload) ----
+  tinyobj::attrib_t attrib2;
+  std::vector<tinyobj::shape_t> shapes2;
+  std::vector<tinyobj::material_t> materials2;
+  std::string warn2, err2;
+  bool ret2 = tinyobj::LoadObj(&attrib2, &shapes2, &materials2,
+                               &warn2, &err2, model_path, gMtlBasePath);
+  TEST_CHECK(ret2 == true);
+  if (!ret2) {
+    std::cerr << "ERR load2: " << err2 << std::endl;
+    return;
+  }
+
+  // ---- Structural equality ----
+  TEST_CHECK(shapes1.size() == shapes2.size());
+  TEST_CHECK(attrib1.vertices.size() == attrib2.vertices.size());
+  TEST_CHECK(attrib1.normals.size() == attrib2.normals.size());
+  TEST_CHECK(attrib1.texcoords.size() == attrib2.texcoords.size());
+
+  // ---- Per-triangle identity: indices + material_id ----
+  size_t total_triangles = 0;
+  for (size_t s = 0; s < shapes1.size(); s++) {
+    const tinyobj::shape_t &sh1 = shapes1[s];
+    const tinyobj::shape_t &sh2 = shapes2[s];
+
+    TEST_CHECK(sh1.name == sh2.name);
+    TEST_CHECK(sh1.mesh.indices.size() == sh2.mesh.indices.size());
+    TEST_CHECK(sh1.mesh.num_face_vertices.size() ==
+               sh2.mesh.num_face_vertices.size());
+    TEST_CHECK(sh1.mesh.material_ids.size() ==
+               sh2.mesh.material_ids.size());
+
+    size_t idx_offset = 0;
+    for (size_t f = 0; f < sh1.mesh.num_face_vertices.size(); f++) {
+      int nv = sh1.mesh.num_face_vertices[f];
+      TEST_CHECK(nv == sh2.mesh.num_face_vertices[f]);
+      TEST_CHECK(nv == 3);  // triangulated
+
+      int mat1 = sh1.mesh.material_ids[f];
+      int mat2 = sh2.mesh.material_ids[f];
+      TEST_CHECK(mat1 == mat2);
+
+      for (int k = 0; k < nv; k++) {
+        const tinyobj::index_t &idx1 = sh1.mesh.indices[idx_offset + k];
+        const tinyobj::index_t &idx2 = sh2.mesh.indices[idx_offset + k];
+        TEST_CHECK(idx1.vertex_index == idx2.vertex_index);
+        TEST_CHECK(idx1.normal_index == idx2.normal_index);
+        TEST_CHECK(idx1.texcoord_index == idx2.texcoord_index);
+      }
+      idx_offset += nv;
+      total_triangles++;
+    }
+  }
+
+  TEST_CHECK(total_triangles > 0);
+
+  // ---- Cross-check: negative indices resolve within the correct object ----
+  // Object1 (Cube1): 4 vertices [0..3], 4 texcoords [0..3], 1 normal [0]
+  // Object2 (Cube2): 4 vertices [4..7], 4 texcoords [4..7], 1 normal [1]
+  // Object3 (Cube3): 4 vertices [8..11], 4 texcoords [8..11], 1 normal [2]
+  // All face normals should point to the normal defined inside their own object.
+  TEST_CHECK(shapes1.size() == 3);
+
+  // Object1: all normals should be index 0
+  for (size_t i = 0; i < shapes1[0].mesh.indices.size(); i++) {
+    TEST_CHECK(shapes1[0].mesh.indices[i].normal_index == 0);
+    TEST_CHECK(shapes1[0].mesh.indices[i].vertex_index >= 0);
+    TEST_CHECK(shapes1[0].mesh.indices[i].vertex_index < 4);
+    TEST_CHECK(shapes1[0].mesh.indices[i].texcoord_index >= 0);
+    TEST_CHECK(shapes1[0].mesh.indices[i].texcoord_index < 4);
+  }
+
+  // Object2: all normals should be index 1
+  for (size_t i = 0; i < shapes1[1].mesh.indices.size(); i++) {
+    TEST_CHECK(shapes1[1].mesh.indices[i].normal_index == 1);
+    TEST_CHECK(shapes1[1].mesh.indices[i].vertex_index >= 4);
+    TEST_CHECK(shapes1[1].mesh.indices[i].vertex_index < 8);
+    TEST_CHECK(shapes1[1].mesh.indices[i].texcoord_index >= 4);
+    TEST_CHECK(shapes1[1].mesh.indices[i].texcoord_index < 8);
+  }
+
+  // Object3: all normals should be index 2
+  for (size_t i = 0; i < shapes1[2].mesh.indices.size(); i++) {
+    TEST_CHECK(shapes1[2].mesh.indices[i].normal_index == 2);
+    TEST_CHECK(shapes1[2].mesh.indices[i].vertex_index >= 8);
+    TEST_CHECK(shapes1[2].mesh.indices[i].vertex_index < 12);
+    TEST_CHECK(shapes1[2].mesh.indices[i].texcoord_index >= 8);
+    TEST_CHECK(shapes1[2].mesh.indices[i].texcoord_index < 12);
+  }
+
+  // Material identity: each shape should have a uniform material.
+  // All faces within a given shape must share the same material_id
+  // (because each shape uses exactly one `usemtl` before its faces).
+  // Without a .mtl file they are all -1, but they must be consistent.
+  for (size_t s = 0; s < shapes1.size(); s++) {
+    int first_mat = shapes1[s].mesh.material_ids[0];
+    for (size_t f = 1; f < shapes1[s].mesh.material_ids.size(); f++) {
+      TEST_CHECK(shapes1[s].mesh.material_ids[f] == first_mat);
+    }
+    // Different shapes that used different usemtl should differ
+    // (or all be -1 in the absence of a .mtl).
+    if (s > 0 && first_mat != -1) {
+      TEST_CHECK(first_mat != shapes1[s - 1].mesh.material_ids[0]);
+    }
+  }
+}
+
 #include "opt/loadobjopt_multithread.inc"
 
 TEST_LIST = {
@@ -4505,4 +4632,6 @@ TEST_LIST = {
      test_loadobjopt_object_name_trimming},
     {"test_loadobjopt_mixed_line_endings",
      test_loadobjopt_mixed_line_endings},
+    {"test_negative_index_usemtl_o_identity",
+     test_negative_index_usemtl_o_identity},
     {NULL, NULL}};
