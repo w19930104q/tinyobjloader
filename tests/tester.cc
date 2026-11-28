@@ -3295,6 +3295,56 @@ void test_empty_mtl_no_phantom_material() {
   TEST_CHECK(matMap.empty());
 }
 
+
+// Material library reload resilience: failed reload preserves old
+// material names and texture parameters; successful retry replaces.
+void test_mtl_reload_preserves_old_materials() {
+  tinyobj::attrib_t attrib;
+  std::vector<tinyobj::shape_t> shapes;
+  std::vector<tinyobj::material_t> materials;
+  std::string warn, err;
+
+  // ---- Step 1: first successful load with valid MTL ----
+  bool ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+      "../models/reload-test.obj", "../models/",
+      /*triangulate=*/true, /*default_vcols_fallback=*/false);
+  TEST_CHECK(ret == true);
+  TEST_CHECK(materials.size() == 1);
+  TEST_CHECK(materials[0].name == "textured_mat");
+  TEST_CHECK(materials[0].diffuse_texname == "my_texture.png");
+  TEST_CHECK(materials[0].ambient_texname == "ambient_tex.tga");
+  TEST_CHECK(materials[0].shininess == static_cast<tinyobj::real_t>(96.0));
+
+  // ---- Step 2: reload with missing MTL (simulates broken mtl) ----
+  // Use a base directory that does NOT contain reload-test.mtl
+  ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+      "../models/reload-test.obj", "../models/nonexistent_dir/",
+      /*triangulate=*/true, /*default_vcols_fallback=*/false);
+  // OBJ geometry still loads, but MTL is not found
+  TEST_CHECK(ret == true);
+
+  // ---- Step 3: verify old materials preserved (model=hold) ----
+  // Material names must survive a failed reload.
+  TEST_CHECK(materials.size() == 1);
+  TEST_CHECK(materials[0].name == "textured_mat");
+  // Texture parameters must survive a failed reload.
+  TEST_CHECK(materials[0].diffuse_texname == "my_texture.png");
+  TEST_CHECK(materials[0].ambient_texname == "ambient_tex.tga");
+  TEST_CHECK(materials[0].shininess == static_cast<tinyobj::real_t>(96.0));
+
+  // ---- Step 4: retry with valid MTL (successful reload) ----
+  ret = tinyobj::LoadObj(&attrib, &shapes, &materials, &warn, &err,
+      "../models/reload-test.obj", "../models/",
+      /*triangulate=*/true, /*default_vcols_fallback=*/false);
+  TEST_CHECK(ret == true);
+  // New material appended; old one still present (safe invalidation).
+  TEST_CHECK(materials.size() >= 1);
+  // The last material (current) carries the correct data.
+  const auto &last_mat = materials.back();
+  TEST_CHECK(last_mat.name == "textured_mat");
+  TEST_CHECK(last_mat.diffuse_texname == "my_texture.png");
+}
+
 // StreamReader should not be copyable (deleted copy constructor)
 void test_streamreader_not_copyable() {
   // This is a compile-time check. If StreamReader were copyable,
@@ -4505,4 +4555,6 @@ TEST_LIST = {
      test_loadobjopt_object_name_trimming},
     {"test_loadobjopt_mixed_line_endings",
      test_loadobjopt_mixed_line_endings},
+    {"test_mtl_reload_preserves_old_materials",
+     test_mtl_reload_preserves_old_materials},
     {NULL, NULL}};

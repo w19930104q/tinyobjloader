@@ -8870,6 +8870,15 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
   std::set<std::string> material_filenames;
   std::map<std::string, int> material_map;
   int material = -1;
+  // Pre-populate material_map from existing materials so that
+  // shapes can still resolve material names if a subsequent
+  // mtllib load fails (hot-reload resilience).
+  if (materials) {
+    for (size_t i = 0; i < materials->size(); i++) {
+      const std::string &name = (*materials)[i].name;
+      if (!name.empty()) material_map[name] = static_cast<int>(i);
+    }
+  }
 
   unsigned int current_smoothing_id = 0;
 
@@ -9163,8 +9172,21 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
             std::string warn_mtl;
             std::string err_mtl;
+            // Snapshot for transactional rollback on failure.
+            size_t materials_size_before = materials ? materials->size() : 0;
+            std::map<std::string, int> material_map_before = material_map;
+
             bool ok = (*readMatFn)(filenames[s].c_str(), materials,
                                    &material_map, &warn_mtl, &err_mtl);
+            if (!ok) {
+              // Rollback: restore material state on failure so the
+              // old model retains its usable materials.
+              if (materials) {
+                materials->resize(materials_size_before);
+              }
+              material_map = material_map_before;
+            }
+
             if (warn && (!warn_mtl.empty())) {
               (*warn) += warn_mtl;
             }
@@ -11954,7 +11976,6 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
   attrib->face_num_verts.clear();
   attrib->material_ids.clear();
   shapes->clear();
-  if (materials) materials->clear();
 
   if (buf_len < 1) return true;  // empty buffer is not an error
 
@@ -12116,6 +12137,14 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
   }
 
   std::map<std::string, int> material_map;
+  // Pre-populate material_map from existing materials (hot-reload resilience).
+  if (materials) {
+    for (size_t i = 0; i < materials->size(); i++) {
+      const std::string &name = (*materials)[i].name;
+      if (!name.empty()) material_map[name] = static_cast<int>(i);
+    }
+  }
+
   std::vector<int> initial_material_id(num_t, -1);
   size_t eof_pending_degenerate_faces = 0;
   size_t phase3_error_line = 0;
@@ -12126,6 +12155,7 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
     std::vector<material_t> temp_materials;
     std::vector<material_t> *material_dst = materials ? materials : &temp_materials;
     int running_material_id = -1;
+
     size_t pending_degenerate_faces = 0;
     for (size_t t = 0; t < num_t; t++) {
       if (phase3_error_line != 0) {
@@ -12257,8 +12287,16 @@ static bool LoadObjOpt_internal(basic_attrib_t<> *attrib,
 
             std::string warn_mtl;
             std::string err_mtl;
+            // Snapshot for transactional rollback on failure.
+            size_t materials_size_before = material_dst->size();
+            std::map<std::string, int> material_map_before = material_map;
+
             bool ok = mat_file_reader(filenames[s], material_dst, &material_map,
                                       &warn_mtl, &err_mtl);
+            if (!ok) {
+              material_dst->resize(materials_size_before);
+              material_map = material_map_before;
+            }
 
             if (warn && !warn_mtl.empty()) {
               (*warn) += warn_mtl;
@@ -13143,6 +13181,15 @@ static bool LoadObjOptTyped_internal(OptResult *result,
   }
 
   std::map<std::string, int> material_map;
+  // Pre-populate material_map from existing materials (hot-reload resilience).
+  {
+    const auto &existing = result->materials;
+    for (size_t i = 0; i < existing.size(); i++) {
+      const std::string &name = existing[i].name;
+      if (!name.empty()) material_map[name] = static_cast<int>(i);
+    }
+  }
+
   std::vector<int> initial_material_id(num_t, -1);
   size_t eof_pending_degenerate_faces = 0;
   size_t phase3_error_line = 0;
@@ -13252,8 +13299,17 @@ static bool LoadObjOptTyped_internal(OptResult *result,
               continue;
             }
             std::string warn_mtl, err_mtl;
+            // Snapshot for transactional rollback on failure.
+            size_t materials_size_before = material_dst->size();
+            std::map<std::string, int> material_map_before = material_map;
+
             bool ok = mat_file_reader(filenames[s], material_dst, &material_map,
                                       &warn_mtl, &err_mtl);
+            if (!ok) {
+              material_dst->resize(materials_size_before);
+              material_map = material_map_before;
+            }
+
             if (warn && !warn_mtl.empty()) (*warn) += warn_mtl;
             if (err && !err_mtl.empty()) (*err) += err_mtl;
             if (ok) {

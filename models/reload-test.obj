@@ -1,0 +1,7 @@
+mtllib reload-test.mtl
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+usemtl textured_mat
+f 1 2 3 4
