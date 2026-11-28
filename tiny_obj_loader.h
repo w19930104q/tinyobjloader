@@ -7731,15 +7731,57 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           // |/  |
           // +---+
 
+          real_t e01x = v1x - v0x;
+          real_t e01y = v1y - v0y;
+          real_t e01z = v1z - v0z;
           real_t e02x = v2x - v0x;
           real_t e02y = v2y - v0y;
           real_t e02z = v2z - v0z;
+          real_t e03x = v3x - v0x;
+          real_t e03y = v3y - v0y;
+          real_t e03z = v3z - v0z;
+          real_t e12x = v2x - v1x;
+          real_t e12y = v2y - v1y;
+          real_t e12z = v2z - v1z;
           real_t e13x = v3x - v1x;
           real_t e13y = v3y - v1y;
           real_t e13z = v3z - v1z;
 
+          real_t n012x = e01y * e02z - e01z * e02y;
+          real_t n012y = e01z * e02x - e01x * e02z;
+          real_t n012z = e01x * e02y - e01y * e02x;
+          real_t n023x = e02y * e03z - e02z * e03y;
+          real_t n023y = e02z * e03x - e02x * e03z;
+          real_t n023z = e02x * e03y - e02y * e03x;
+          real_t dot02 = n012x * n023x + n012y * n023y + n012z * n023z;
+          real_t n012_len2 = n012x * n012x + n012y * n012y + n012z * n012z;
+          real_t n023_len2 = n023x * n023x + n023y * n023y + n023z * n023z;
+
+          real_t n013x = e01y * e03z - e01z * e03y;
+          real_t n013y = e01z * e03x - e01x * e03z;
+          real_t n013z = e01x * e03y - e01y * e03x;
+          real_t n123x = e12y * e13z - e12z * e13y;
+          real_t n123y = e12z * e13x - e12x * e13z;
+          real_t n123z = e12x * e13y - e12y * e13x;
+          real_t dot13 = n013x * n123x + n013y * n123y + n013z * n123z;
+          real_t n013_len2 = n013x * n013x + n013y * n013y + n013z * n013z;
+          real_t n123_len2 = n123x * n123x + n123y * n123y + n123z * n123z;
+
           real_t sqr02 = e02x * e02x + e02y * e02y + e02z * e02z;
           real_t sqr13 = e13x * e13x + e13y * e13y + e13z * e13z;
+          real_t eps_q = std::numeric_limits<real_t>::epsilon() *
+                          std::numeric_limits<real_t>::epsilon();
+
+          bool d02 = n012_len2 > eps_q && n023_len2 > eps_q && dot02 > real_t(0);
+          bool d13 = n013_len2 > eps_q && n123_len2 > eps_q && dot13 > real_t(0);
+          bool split02;
+          if (d02 && !d13) {
+            split02 = true;
+          } else if (d13 && !d02) {
+            split02 = false;
+          } else {
+            split02 = sqr02 < sqr13;
+          }
 
           index_t idx0, idx1, idx2, idx3;
 
@@ -7756,7 +7798,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           idx3.normal_index = i3.vn_idx;
           idx3.texcoord_index = i3.vt_idx;
 
-          if (sqr02 < sqr13) {
+          if (split02) {
             // [0, 1, 2], [0, 2, 3]
             shape->mesh.indices.push_back(idx0);
             shape->mesh.indices.push_back(idx1);
@@ -10626,16 +10668,59 @@ static inline size_t opt_triangulate_face(const std::vector<real_t> &vertices,
     const real_t v3y = vertices[vi3 * 3 + 1];
     const real_t v3z = vertices[vi3 * 3 + 2];
 
+    const real_t e01x = v1x - v0x;
+    const real_t e01y = v1y - v0y;
+    const real_t e01z = v1z - v0z;
     const real_t e02x = v2x - v0x;
     const real_t e02y = v2y - v0y;
     const real_t e02z = v2z - v0z;
+    const real_t e03x = v3x - v0x;
+    const real_t e03y = v3y - v0y;
+    const real_t e03z = v3z - v0z;
+    const real_t e12x = v2x - v1x;
+    const real_t e12y = v2y - v1y;
+    const real_t e12z = v2z - v1z;
     const real_t e13x = v3x - v1x;
     const real_t e13y = v3y - v1y;
     const real_t e13z = v3z - v1z;
+
+    const real_t n012x = e01y * e02z - e01z * e02y;
+    const real_t n012y = e01z * e02x - e01x * e02z;
+    const real_t n012z = e01x * e02y - e01y * e02x;
+    const real_t n023x = e02y * e03z - e02z * e03y;
+    const real_t n023y = e02z * e03x - e02x * e03z;
+    const real_t n023z = e02x * e03y - e02y * e03x;
+    const real_t dot02 = n012x * n023x + n012y * n023y + n012z * n023z;
+    const real_t n012_len2 = n012x * n012x + n012y * n012y + n012z * n012z;
+    const real_t n023_len2 = n023x * n023x + n023y * n023y + n023z * n023z;
+
+    const real_t n013x = e01y * e03z - e01z * e03y;
+    const real_t n013y = e01z * e03x - e01x * e03z;
+    const real_t n013z = e01x * e03y - e01y * e03x;
+    const real_t n123x = e12y * e13z - e12z * e13y;
+    const real_t n123y = e12z * e13x - e12x * e13z;
+    const real_t n123z = e12x * e13y - e12y * e13x;
+    const real_t dot13 = n013x * n123x + n013y * n123y + n013z * n123z;
+    const real_t n013_len2 = n013x * n013x + n013y * n013y + n013z * n013z;
+    const real_t n123_len2 = n123x * n123x + n123y * n123y + n123z * n123z;
+
     const real_t sqr02 = e02x * e02x + e02y * e02y + e02z * e02z;
     const real_t sqr13 = e13x * e13x + e13y * e13y + e13z * e13z;
+    const real_t eps = std::numeric_limits<real_t>::epsilon() *
+                        std::numeric_limits<real_t>::epsilon();
 
-    if (sqr02 < sqr13) {
+    const bool d02 = n012_len2 > eps && n023_len2 > eps && dot02 > real_t(0);
+    const bool d13 = n013_len2 > eps && n123_len2 > eps && dot13 > real_t(0);
+    bool split02;
+    if (d02 && !d13) {
+      split02 = true;
+    } else if (d13 && !d02) {
+      split02 = false;
+    } else {
+      split02 = sqr02 < sqr13;
+    }
+
+    if (split02) {
       dst[0] = face[0];
       dst[1] = face[1];
       dst[2] = face[2];
@@ -10790,15 +10875,67 @@ static inline size_t opt_triangulate_face(const real_t *vertices,
     const size_t vi1 = static_cast<size_t>(face[1].vertex_index);
     const size_t vi2 = static_cast<size_t>(face[2].vertex_index);
     const size_t vi3 = static_cast<size_t>(face[3].vertex_index);
-    const real_t e02x = vertices[vi2*3+0] - vertices[vi0*3+0];
-    const real_t e02y = vertices[vi2*3+1] - vertices[vi0*3+1];
-    const real_t e02z = vertices[vi2*3+2] - vertices[vi0*3+2];
-    const real_t e13x = vertices[vi3*3+0] - vertices[vi1*3+0];
-    const real_t e13y = vertices[vi3*3+1] - vertices[vi1*3+1];
-    const real_t e13z = vertices[vi3*3+2] - vertices[vi1*3+2];
+    const real_t v0x_ = vertices[vi0*3+0];
+    const real_t v0y_ = vertices[vi0*3+1];
+    const real_t v0z_ = vertices[vi0*3+2];
+    const real_t v1x_ = vertices[vi1*3+0];
+    const real_t v1y_ = vertices[vi1*3+1];
+    const real_t v1z_ = vertices[vi1*3+2];
+    const real_t v2x_ = vertices[vi2*3+0];
+    const real_t v2y_ = vertices[vi2*3+1];
+    const real_t v2z_ = vertices[vi2*3+2];
+    const real_t v3x_ = vertices[vi3*3+0];
+    const real_t v3y_ = vertices[vi3*3+1];
+    const real_t v3z_ = vertices[vi3*3+2];
+    const real_t e01x = v1x_ - v0x_;
+    const real_t e01y = v1y_ - v0y_;
+    const real_t e01z = v1z_ - v0z_;
+    const real_t e02x = v2x_ - v0x_;
+    const real_t e02y = v2y_ - v0y_;
+    const real_t e02z = v2z_ - v0z_;
+    const real_t e03x = v3x_ - v0x_;
+    const real_t e03y = v3y_ - v0y_;
+    const real_t e03z = v3z_ - v0z_;
+    const real_t e12x = v2x_ - v1x_;
+    const real_t e12y = v2y_ - v1y_;
+    const real_t e12z = v2z_ - v1z_;
+    const real_t e13x = v3x_ - v1x_;
+    const real_t e13y = v3y_ - v1y_;
+    const real_t e13z = v3z_ - v1z_;
+
+    const real_t n012x = e01y*e02z - e01z*e02y;
+    const real_t n012y = e01z*e02x - e01x*e02z;
+    const real_t n012z = e01x*e02y - e01y*e02x;
+    const real_t n023x = e02y*e03z - e02z*e03y;
+    const real_t n023y = e02z*e03x - e02x*e03z;
+    const real_t n023z = e02x*e03y - e02y*e03x;
+    const real_t dot02 = n012x*n023x + n012y*n023y + n012z*n023z;
+    const real_t n012_len2 = n012x*n012x + n012y*n012y + n012z*n012z;
+    const real_t n023_len2 = n023x*n023x + n023y*n023y + n023z*n023z;
+
+    const real_t n013x = e01y*e03z - e01z*e03y;
+    const real_t n013y = e01z*e03x - e01x*e03z;
+    const real_t n013z = e01x*e03y - e01y*e03x;
+    const real_t n123x = e12y*e13z - e12z*e13y;
+    const real_t n123y = e12z*e13x - e12x*e13z;
+    const real_t n123z = e12x*e13y - e12y*e13x;
+    const real_t dot13 = n013x*n123x + n013y*n123y + n013z*n123z;
+    const real_t n013_len2 = n013x*n013x + n013y*n013y + n013z*n013z;
+    const real_t n123_len2 = n123x*n123x + n123y*n123y + n123z*n123z;
+
     const real_t sqr02 = e02x*e02x + e02y*e02y + e02z*e02z;
     const real_t sqr13 = e13x*e13x + e13y*e13y + e13z*e13z;
-    if (sqr02 < sqr13) {
+    const real_t eps_ = std::numeric_limits<real_t>::epsilon() *
+                         std::numeric_limits<real_t>::epsilon();
+
+    const bool d02 = n012_len2 > eps_ && n023_len2 > eps_ && dot02 > real_t(0);
+    const bool d13 = n013_len2 > eps_ && n123_len2 > eps_ && dot13 > real_t(0);
+    bool split02;
+    if (d02 && !d13) { split02 = true; }
+    else if (d13 && !d02) { split02 = false; }
+    else { split02 = sqr02 < sqr13; }
+
+    if (split02) {
       dst[0]=face[0]; dst[1]=face[1]; dst[2]=face[2];
       dst[3]=face[0]; dst[4]=face[2]; dst[5]=face[3];
     } else {
