@@ -7715,9 +7715,13 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
           // There are two candidates to split the quad into two triangles.
           //
-          // Choose the shortest edge.
-          // TODO: Is it better to determine the edge to split by calculating
-          // the area of each triangle?
+          // Choose the diagonal that produces two consistently-oriented
+          // triangles in the 2-D projection (same logic as tobj_tess).
+          // This avoids flip-flopping the diagonal for non-planar quads
+          // when the same quad is processed through different code paths
+          // (e.g. segmented by max_vertex_size).
+          // Fall back to the shortest 3-D diagonal when both or neither
+          // diagonal is valid, or when the quad is degenerate.
           //
           // +---+
           // |\  |
@@ -7731,6 +7735,42 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           // |/  |
           // +---+
 
+          // Compute 2-D projection axes via the first two edges.
+          real_t e01x = v1x - v0x, e01y = v1y - v0y, e01z = v1z - v0z;
+          real_t e12x = v2x - v1x, e12y = v2y - v1y, e12z = v2z - v1z;
+          real_t cx = std::fabs(e01y * e12z - e01z * e12y);
+          real_t cy = std::fabs(e01z * e12x - e01x * e12z);
+          real_t cz = std::fabs(e01x * e12y - e01y * e12x);
+          size_t axis0 = 1, axis1 = 2;
+          const real_t eps_axis = std::numeric_limits<real_t>::epsilon();
+          if (cx > eps_axis || cy > eps_axis || cz > eps_axis) {
+            if (!(cx > cy && cx > cz)) { axis0 = 0; if (cz > cx && cz > cy) axis1 = 1; }
+          }
+          const real_t *pv0 = &v0x, *pv1 = &v1x, *pv2 = &v2x, *pv3 = &v3x;
+          real_t p0x = pv0[axis0], p0y = pv0[axis1];
+          real_t p1x = pv1[axis0], p1y = pv1[axis1];
+          real_t p2x = pv2[axis0], p2y = pv2[axis1];
+          real_t p3x = pv3[axis0], p3y = pv3[axis1];
+
+          real_t o012 = (p1x-p0x)*(p2y-p0y) - (p1y-p0y)*(p2x-p0x);
+          real_t o023 = (p2x-p0x)*(p3y-p0y) - (p2y-p0y)*(p3x-p0x);
+          real_t o123 = (p2x-p1x)*(p3y-p1y) - (p2y-p1y)*(p3x-p1x);
+          real_t o130 = (p3x-p1x)*(p0y-p1y) - (p3y-p1y)*(p0x-p1x);
+
+          real_t max2d = std::max({std::fabs(p0x), std::fabs(p0y),
+                                   std::fabs(p1x), std::fabs(p1y),
+                                   std::fabs(p2x), std::fabs(p2y),
+                                   std::fabs(p3x), std::fabs(p3y)});
+          real_t eps2d = max2d * max2d * real_t(1e-9);
+
+          bool d02 = (std::fabs(o012) > eps2d && std::fabs(o023) > eps2d &&
+                      ((o012 > real_t(0)) == (o023 > real_t(0))));
+          bool d13 = (std::fabs(o123) > eps2d && std::fabs(o130) > eps2d &&
+                      ((o123 > real_t(0)) == (o130 > real_t(0))));
+
+          // 3-D diagonal lengths for fallback
+          // TODO: Is it better to determine the edge to split by calculating
+          // the area of each triangle?
           real_t e02x = v2x - v0x;
           real_t e02y = v2y - v0y;
           real_t e02z = v2z - v0z;
@@ -7756,7 +7796,15 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           idx3.normal_index = i3.vn_idx;
           idx3.texcoord_index = i3.vt_idx;
 
-          if (sqr02 < sqr13) {
+          bool split02;
+          if (d02 && !d13) {
+            split02 = true;
+          } else if (d13 && !d02) {
+            split02 = false;
+          } else {
+            split02 = (sqr02 <= sqr13);
+          }
+          if (split02) {
             // [0, 1, 2], [0, 2, 3]
             shape->mesh.indices.push_back(idx0);
             shape->mesh.indices.push_back(idx1);
@@ -10626,6 +10674,38 @@ static inline size_t opt_triangulate_face(const std::vector<real_t> &vertices,
     const real_t v3y = vertices[vi3 * 3 + 1];
     const real_t v3z = vertices[vi3 * 3 + 2];
 
+    // Compute 2-D projection axes via the first two edges.
+    const real_t e01x = v1x - v0x, e01y = v1y - v0y, e01z = v1z - v0z;
+    const real_t e12x = v2x - v1x, e12y = v2y - v1y, e12z = v2z - v1z;
+    const real_t cx = std::fabs(e01y * e12z - e01z * e12y);
+    const real_t cy = std::fabs(e01z * e12x - e01x * e12z);
+    const real_t cz = std::fabs(e01x * e12y - e01y * e12x);
+    size_t axis0 = 1, axis1 = 2;
+    const real_t eps_axis = std::numeric_limits<real_t>::epsilon();
+    if (cx > eps_axis || cy > eps_axis || cz > eps_axis) {
+      if (!(cx > cy && cx > cz)) { axis0 = 0; if (cz > cx && cz > cy) axis1 = 1; }
+    }
+    const real_t *pv0 = &v0x, *pv1 = &v1x, *pv2 = &v2x, *pv3 = &v3x;
+    const real_t p0x = pv0[axis0], p0y = pv0[axis1];
+    const real_t p1x = pv1[axis0], p1y = pv1[axis1];
+    const real_t p2x = pv2[axis0], p2y = pv2[axis1];
+    const real_t p3x = pv3[axis0], p3y = pv3[axis1];
+
+    const real_t o012 = (p1x-p0x)*(p2y-p0y) - (p1y-p0y)*(p2x-p0x);
+    const real_t o023 = (p2x-p0x)*(p3y-p0y) - (p2y-p0y)*(p3x-p0x);
+    const real_t o123 = (p2x-p1x)*(p3y-p1y) - (p2y-p1y)*(p3x-p1x);
+    const real_t o130 = (p3x-p1x)*(p0y-p1y) - (p3y-p1y)*(p0x-p1x);
+
+    const real_t max2d = std::max({std::fabs(p0x), std::fabs(p0y),
+                                   std::fabs(p1x), std::fabs(p1y),
+                                   std::fabs(p2x), std::fabs(p2y),
+                                   std::fabs(p3x), std::fabs(p3y)});
+    const real_t eps2d = max2d * max2d * real_t(1e-9);
+    const bool d02 = (std::fabs(o012) > eps2d && std::fabs(o023) > eps2d &&
+                      ((o012 > real_t(0)) == (o023 > real_t(0))));
+    const bool d13 = (std::fabs(o123) > eps2d && std::fabs(o130) > eps2d &&
+                      ((o123 > real_t(0)) == (o130 > real_t(0))));
+
     const real_t e02x = v2x - v0x;
     const real_t e02y = v2y - v0y;
     const real_t e02z = v2z - v0z;
@@ -10635,7 +10715,15 @@ static inline size_t opt_triangulate_face(const std::vector<real_t> &vertices,
     const real_t sqr02 = e02x * e02x + e02y * e02y + e02z * e02z;
     const real_t sqr13 = e13x * e13x + e13y * e13y + e13z * e13z;
 
-    if (sqr02 < sqr13) {
+    bool split02;
+    if (d02 && !d13) {
+      split02 = true;
+    } else if (d13 && !d02) {
+      split02 = false;
+    } else {
+      split02 = (sqr02 <= sqr13);
+    }
+    if (split02) {
       dst[0] = face[0];
       dst[1] = face[1];
       dst[2] = face[2];
@@ -10790,6 +10878,39 @@ static inline size_t opt_triangulate_face(const real_t *vertices,
     const size_t vi1 = static_cast<size_t>(face[1].vertex_index);
     const size_t vi2 = static_cast<size_t>(face[2].vertex_index);
     const size_t vi3 = static_cast<size_t>(face[3].vertex_index);
+    const real_t v0x = vertices[vi0*3+0], v0y = vertices[vi0*3+1], v0z = vertices[vi0*3+2];
+    const real_t v1x = vertices[vi1*3+0], v1y = vertices[vi1*3+1], v1z = vertices[vi1*3+2];
+    const real_t v2x = vertices[vi2*3+0], v2y = vertices[vi2*3+1], v2z = vertices[vi2*3+2];
+    const real_t v3x = vertices[vi3*3+0], v3y = vertices[vi3*3+1], v3z = vertices[vi3*3+2];
+    // Compute 2-D projection axes via the first two edges.
+    const real_t e01x = v1x-v0x, e01y = v1y-v0y, e01z = v1z-v0z;
+    const real_t e12x = v2x-v1x, e12y = v2y-v1y, e12z = v2z-v1z;
+    const real_t cx = std::fabs(e01y*e12z - e01z*e12y);
+    const real_t cy = std::fabs(e01z*e12x - e01x*e12z);
+    const real_t cz = std::fabs(e01x*e12y - e01y*e12x);
+    size_t axis0 = 1, axis1 = 2;
+    const real_t eps_axis = std::numeric_limits<real_t>::epsilon();
+    if (cx > eps_axis || cy > eps_axis || cz > eps_axis) {
+      if (!(cx > cy && cx > cz)) { axis0 = 0; if (cz > cx && cz > cy) axis1 = 1; }
+    }
+    const real_t *pv0 = &v0x, *pv1 = &v1x, *pv2 = &v2x, *pv3 = &v3x;
+    const real_t p0x = pv0[axis0], p0y = pv0[axis1];
+    const real_t p1x = pv1[axis0], p1y = pv1[axis1];
+    const real_t p2x = pv2[axis0], p2y = pv2[axis1];
+    const real_t p3x = pv3[axis0], p3y = pv3[axis1];
+    const real_t o012 = (p1x-p0x)*(p2y-p0y) - (p1y-p0y)*(p2x-p0x);
+    const real_t o023 = (p2x-p0x)*(p3y-p0y) - (p2y-p0y)*(p3x-p0x);
+    const real_t o123 = (p2x-p1x)*(p3y-p1y) - (p2y-p1y)*(p3x-p1x);
+    const real_t o130 = (p3x-p1x)*(p0y-p1y) - (p3y-p1y)*(p0x-p1x);
+    const real_t max2d = std::max({std::fabs(p0x), std::fabs(p0y),
+                                   std::fabs(p1x), std::fabs(p1y),
+                                   std::fabs(p2x), std::fabs(p2y),
+                                   std::fabs(p3x), std::fabs(p3y)});
+    const real_t eps2d = max2d * max2d * real_t(1e-9);
+    const bool d02 = (std::fabs(o012) > eps2d && std::fabs(o023) > eps2d &&
+                      ((o012 > real_t(0)) == (o023 > real_t(0))));
+    const bool d13 = (std::fabs(o123) > eps2d && std::fabs(o130) > eps2d &&
+                      ((o123 > real_t(0)) == (o130 > real_t(0))));
     const real_t e02x = vertices[vi2*3+0] - vertices[vi0*3+0];
     const real_t e02y = vertices[vi2*3+1] - vertices[vi0*3+1];
     const real_t e02z = vertices[vi2*3+2] - vertices[vi0*3+2];
@@ -10798,7 +10919,15 @@ static inline size_t opt_triangulate_face(const real_t *vertices,
     const real_t e13z = vertices[vi3*3+2] - vertices[vi1*3+2];
     const real_t sqr02 = e02x*e02x + e02y*e02y + e02z*e02z;
     const real_t sqr13 = e13x*e13x + e13y*e13y + e13z*e13z;
-    if (sqr02 < sqr13) {
+    bool split02;
+    if (d02 && !d13) {
+      split02 = true;
+    } else if (d13 && !d02) {
+      split02 = false;
+    } else {
+      split02 = (sqr02 <= sqr13);
+    }
+    if (split02) {
       dst[0]=face[0]; dst[1]=face[1]; dst[2]=face[2];
       dst[3]=face[0]; dst[4]=face[2]; dst[5]=face[3];
     } else {
