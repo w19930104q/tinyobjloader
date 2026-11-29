@@ -4209,6 +4209,144 @@ void test_loadobjopt_mixed_line_endings() {
   TEST_CHECK(shapes[0].mesh.indices.size() == 6);  // 2 triangles * 3
 }
 
+// 负索引与材质组切换后三角形仍引用同一顶点身份
+// Verify that after negative-index faces cross object/material boundaries,
+// each triangle's vertex/normal/texcoord identity and material id remain
+// stable across two independent loads of the same OBJ text.
+void test_negative_index_material_group_identity() {
+  // OBJ with two objects, each with its own vertices/normals/texcoords.
+  // Faces use negative indices (-3/-2/-1) to reference the most recently
+  // defined elements, so face vertices must stay scoped to the right object.
+  const char *obj_text =
+      "v 0.0 0.0 0.0\n"   // v[0]  Object1
+      "v 1.0 0.0 0.0\n"   // v[1]
+      "v 0.0 1.0 0.0\n"   // v[2]
+      "vn 0.0 0.0 1.0\n"  // vn[0]
+      "vn 0.0 1.0 0.0\n"  // vn[1]
+      "vn 1.0 0.0 0.0\n"  // vn[2]
+      "vt 0.0 0.0\n"      // vt[0]
+      "vt 0.5 0.5\n"      // vt[1]
+      "vt 1.0 0.0\n"      // vt[2]
+      "o Object1\n"
+      "usemtl matA\n"
+      "f -3/-3/-3 -2/-2/-2 -1/-1/-1\n"  // → v[2,1,0] vt[2,1,0] vn[2,1,0]
+      "v 2.0 0.0 0.0\n"   // v[3]  Object2
+      "v 2.0 1.0 0.0\n"   // v[4]
+      "v 2.0 0.0 1.0\n"   // v[5]
+      "vn 0.0 0.0 -1.0\n" // vn[3]
+      "vn 0.0 -1.0 0.0\n" // vn[4]
+      "vn -1.0 0.0 0.0\n" // vn[5]
+      "vt 0.25 0.25\n"    // vt[3]
+      "vt 0.75 0.25\n"    // vt[4]
+      "vt 0.50 0.75\n"    // vt[5]
+      "o Object2\n"
+      "usemtl matB\n"
+      "f -3/-3/-3 -2/-2/-2 -1/-1/-1\n"  // → v[5,4,3] vt[5,4,3] vn[5,4,3]
+      ;
+
+  auto load = [&obj_text](
+      tinyobj::attrib_t *attrib,
+      std::vector<tinyobj::shape_t> *shapes,
+      std::vector<tinyobj::material_t> *materials,
+      std::string *warn, std::string *err) -> bool {
+    std::istringstream iss(obj_text);
+    return tinyobj::LoadObj(attrib, shapes, materials, warn, err, &iss, NULL);
+  };
+
+  // --- First load --------------------------------------------------------
+  tinyobj::attrib_t attrib1;
+  std::vector<tinyobj::shape_t> shapes1;
+  std::vector<tinyobj::material_t> materials1;
+  std::string warn1, err1;
+  bool ret1 = load(&attrib1, &shapes1, &materials1, &warn1, &err1);
+  TEST_CHECK(ret1 == true);
+  TEST_CHECK(shapes1.size() == 2);
+  TEST_CHECK(shapes1[0].name == "Object1");
+  TEST_CHECK(shapes1[1].name == "Object2");
+
+  // Object1: 1 face × 3 indices → expects v_idx = {2,1,0}
+  TEST_CHECK(shapes1[0].mesh.indices.size() == 3);
+  // -3 → vsize=3, fixIndex(-3,3) = 0; -2 → 1; -1 → 2
+  TEST_CHECK(shapes1[0].mesh.indices[0].vertex_index == 0);
+  TEST_CHECK(shapes1[0].mesh.indices[1].vertex_index == 1);
+  TEST_CHECK(shapes1[0].mesh.indices[2].vertex_index == 2);
+  TEST_CHECK(shapes1[0].mesh.indices[0].normal_index == 0);
+  TEST_CHECK(shapes1[0].mesh.indices[1].normal_index == 1);
+  TEST_CHECK(shapes1[0].mesh.indices[2].normal_index == 2);
+  TEST_CHECK(shapes1[0].mesh.indices[0].texcoord_index == 0);
+  TEST_CHECK(shapes1[0].mesh.indices[1].texcoord_index == 1);
+  TEST_CHECK(shapes1[0].mesh.indices[2].texcoord_index == 2);
+  TEST_CHECK(shapes1[0].mesh.material_ids.size() >= 1);
+  // Without a .mtl file, unresolved materials default to -1
+  TEST_CHECK(shapes1[0].mesh.material_ids[0] == -1);
+
+  // Object2: 1 face × 3 indices → expects v_idx = {5,4,3}
+  TEST_CHECK(shapes1[1].mesh.indices.size() == 3);
+  // -3 → vsize=6, fixIndex(-3,6) = 3; -2 → 4; -1 → 5
+  TEST_CHECK(shapes1[1].mesh.indices[0].vertex_index == 3);
+  TEST_CHECK(shapes1[1].mesh.indices[1].vertex_index == 4);
+  TEST_CHECK(shapes1[1].mesh.indices[2].vertex_index == 5);
+  TEST_CHECK(shapes1[1].mesh.indices[0].normal_index == 3);
+  TEST_CHECK(shapes1[1].mesh.indices[1].normal_index == 4);
+  TEST_CHECK(shapes1[1].mesh.indices[2].normal_index == 5);
+  TEST_CHECK(shapes1[1].mesh.indices[0].texcoord_index == 3);
+  TEST_CHECK(shapes1[1].mesh.indices[1].texcoord_index == 4);
+  TEST_CHECK(shapes1[1].mesh.indices[2].texcoord_index == 5);
+  TEST_CHECK(shapes1[1].mesh.material_ids.size() >= 1);
+  TEST_CHECK(shapes1[1].mesh.material_ids[0] == -1);
+
+  // Vertex positions: Object1 vertices
+  TEST_CHECK(attrib1.vertices.size() >= 18);  // 6 vertices × 3
+  // Object2 vertex 3 (index 3): v 2.0 0.0 0.0
+  TEST_CHECK(FloatEquals(2.0f, attrib1.vertices[9]));
+  TEST_CHECK(FloatEquals(0.0f, attrib1.vertices[10]));
+  TEST_CHECK(FloatEquals(0.0f, attrib1.vertices[11]));
+
+  // --- Second load (reload=once) ----------------------------------------
+  tinyobj::attrib_t attrib2;
+  std::vector<tinyobj::shape_t> shapes2;
+  std::vector<tinyobj::material_t> materials2;
+  std::string warn2, err2;
+  bool ret2 = load(&attrib2, &shapes2, &materials2, &warn2, &err2);
+  TEST_CHECK(ret2 == true);
+  TEST_CHECK(shapes2.size() == 2);
+
+  // --- Triangle-by-triangle identity comparison --------------------------
+  // Every triangle must have the same vertex_index, normal_index,
+  // texcoord_index and material_id across both loads.
+  size_t total_triangles = 0;
+  for (size_t s = 0; s < shapes1.size(); s++) {
+    TEST_CHECK(shapes1[s].mesh.indices.size() ==
+               shapes2[s].mesh.indices.size());
+    TEST_CHECK(shapes1[s].mesh.num_face_vertices.size() ==
+               shapes2[s].mesh.num_face_vertices.size());
+
+    size_t idx_count = shapes1[s].mesh.indices.size();
+    for (size_t i = 0; i < idx_count; i++) {
+      TEST_CHECK(shapes1[s].mesh.indices[i].vertex_index ==
+                 shapes2[s].mesh.indices[i].vertex_index);
+      TEST_CHECK(shapes1[s].mesh.indices[i].normal_index ==
+                 shapes2[s].mesh.indices[i].normal_index);
+      TEST_CHECK(shapes1[s].mesh.indices[i].texcoord_index ==
+                 shapes2[s].mesh.indices[i].texcoord_index);
+    }
+
+    size_t nf = shapes1[s].mesh.num_face_vertices.size();
+    for (size_t f = 0; f < nf; f++) {
+      TEST_CHECK(shapes1[s].mesh.material_ids[f] ==
+                 shapes2[s].mesh.material_ids[f]);
+    }
+
+    total_triangles += nf;
+  }
+  TEST_CHECK(total_triangles == 2); // one triangle per object
+
+  // Attrib arrays must match exactly
+  TEST_CHECK(attrib1.vertices == attrib2.vertices);
+  TEST_CHECK(attrib1.normals == attrib2.normals);
+  TEST_CHECK(attrib1.texcoords == attrib2.texcoords);
+}
+
 #include "opt/loadobjopt_multithread.inc"
 
 TEST_LIST = {
@@ -4505,4 +4643,6 @@ TEST_LIST = {
      test_loadobjopt_object_name_trimming},
     {"test_loadobjopt_mixed_line_endings",
      test_loadobjopt_mixed_line_endings},
+    {"test_negative_index_material_group_identity",
+     test_negative_index_material_group_identity},
     {NULL, NULL}};
