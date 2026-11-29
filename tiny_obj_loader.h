@@ -562,6 +562,25 @@ class MaterialReader {
                           std::vector<material_t> *materials,
                           std::map<std::string, int> *matMap, std::string *warn,
                           std::string *err) = 0;
+
+  ///
+  /// Reload .mtl into existing materials atomically.
+  /// On success, *materials and *matMap are replaced with the new data.
+  /// On failure, *materials and *matMap are left untouched (model keeps
+  /// its current materials).
+  ///
+  virtual bool Reload(const std::string &matId,
+                      std::vector<material_t> *materials,
+                      std::map<std::string, int> *matMap,
+                      std::string *warn, std::string *err) {
+    std::vector<material_t> tmp_materials;
+    std::map<std::string, int> tmp_map;
+    bool ok = this->operator()(matId, &tmp_materials, &tmp_map, warn, err);
+    if (!ok) return false;
+    materials->swap(tmp_materials);
+    matMap->swap(tmp_map);
+    return true;
+  }
 };
 
 ///
@@ -577,6 +596,11 @@ class MaterialFileReader : public MaterialReader {
                           std::vector<material_t> *materials,
                           std::map<std::string, int> *matMap, std::string *warn,
                           std::string *err) override;
+
+  virtual bool Reload(const std::string &matId,
+                      std::vector<material_t> *materials,
+                      std::map<std::string, int> *matMap,
+                      std::string *warn, std::string *err) override;
 
  private:
   std::string m_mtlBaseDir;
@@ -594,6 +618,11 @@ class MaterialStreamReader : public MaterialReader {
                           std::vector<material_t> *materials,
                           std::map<std::string, int> *matMap, std::string *warn,
                           std::string *err) override;
+
+  virtual bool Reload(const std::string &matId,
+                      std::vector<material_t> *materials,
+                      std::map<std::string, int> *matMap,
+                      std::string *warn, std::string *err) override;
 
  private:
   std::istream &m_inStream;
@@ -730,6 +759,15 @@ bool LoadObj(attrib_t *attrib, std::vector<shape_t> *shapes,
 void LoadMtl(std::map<std::string, int> *material_map,
              std::vector<material_t> *materials, std::istream *inStream,
              std::string *warning, std::string *err);
+
+///
+/// Reloads materials atomically from a stream.
+/// On success, *material_map and *materials are replaced with the new data.
+/// On failure, they are left untouched (model keeps its current materials).
+///
+void ReloadMtl(std::map<std::string, int> *material_map,
+               std::vector<material_t> *materials, std::istream *inStream,
+               std::string *warning, std::string *err);
 
 ///
 /// Parse texture name and texture option for custom texture parameter through
@@ -8717,6 +8755,17 @@ void LoadMtl(std::map<std::string, int> *material_map,
   LoadMtlInternal(material_map, materials, sr, warning, err);
 }
 
+void ReloadMtl(std::map<std::string, int> *material_map,
+               std::vector<material_t> *materials, std::istream *inStream,
+               std::string *warning, std::string *err) {
+  std::map<std::string, int> tmp_map;
+  std::vector<material_t> tmp_materials;
+  StreamReader sr(*inStream);
+  bool ok = LoadMtlInternal(&tmp_map, &tmp_materials, sr, warning, err);
+  if (!ok) return;
+  material_map->swap(tmp_map);
+  materials->swap(tmp_materials);
+}
 
 bool MaterialFileReader::operator()(const std::string &matId,
                                     std::vector<material_t> *materials,
@@ -8823,6 +8872,19 @@ bool MaterialFileReader::operator()(const std::string &matId,
   }
 }
 
+bool MaterialFileReader::Reload(const std::string &matId,
+                                 std::vector<material_t> *materials,
+                                 std::map<std::string, int> *matMap,
+                                 std::string *warn, std::string *err) {
+  std::vector<material_t> tmp_materials;
+  std::map<std::string, int> tmp_map;
+  bool ok = this->operator()(matId, &tmp_materials, &tmp_map, warn, err);
+  if (!ok) return false;
+  materials->swap(tmp_materials);
+  matMap->swap(tmp_map);
+  return true;
+}
+
 bool MaterialStreamReader::operator()(const std::string &matId,
                                       std::vector<material_t> *materials,
                                       std::map<std::string, int> *matMap,
@@ -8839,6 +8901,20 @@ bool MaterialStreamReader::operator()(const std::string &matId,
 
   StreamReader mtl_sr(m_inStream);
   return LoadMtlInternal(matMap, materials, mtl_sr, warn, err, "<stream>");
+}
+
+bool MaterialStreamReader::Reload(const std::string &matId,
+                                   std::vector<material_t> *materials,
+                                   std::map<std::string, int> *matMap,
+                                   std::string *warn, std::string *err) {
+  (void)matId;
+  std::vector<material_t> tmp_materials;
+  std::map<std::string, int> tmp_map;
+  bool ok = this->operator()(matId, &tmp_materials, &tmp_map, warn, err);
+  if (!ok) return false;
+  materials->swap(tmp_materials);
+  matMap->swap(tmp_map);
+  return true;
 }
 
 static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,

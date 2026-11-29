@@ -3284,6 +3284,58 @@ void test_numeric_subnormal_values() {
 }
 
 // Empty MTL should not produce a phantom material
+void test_reload_mtl_atomic_failure_preserves_old() {
+  // Step 1: Load valid materials with diffuse texture name
+  const char *mtl_orig =
+      "newmtl matA\n"
+      "Kd 0.8 0.2 0.1\n"
+      "map_Kd orig_diffuse.png\n"
+      "Ns 96.0\n";
+  std::istringstream mtl_iss_orig(mtl_orig);
+  std::map<std::string, int> matMap;
+  std::vector<tinyobj::material_t> materials;
+  std::string warn, err;
+  tinyobj::LoadMtl(&matMap, &materials, &mtl_iss_orig, &warn, &err);
+  TEST_CHECK(materials.size() == 1);
+  TEST_CHECK(matMap.count("matA") == 1);
+  TEST_CHECK(materials[0].name == "matA");
+  TEST_CHECK(materials[0].diffuse_texname == "orig_diffuse.png");
+  TEST_CHECK(materials[0].diffuse[0] > 0.7);  // Kd was set
+  TEST_CHECK(materials[0].shininess > 90.0);  // Ns was set
+
+  // Step 2: Attempt reload with broken mtl (bad numeric value) →
+  //         must NOT change materials
+  const char *mtl_bad =
+      "newmtl matB\n"
+      "Kd notanumber notanumber notanumber\n";
+  std::istringstream mtl_iss_bad(mtl_bad);
+  tinyobj::ReloadMtl(&matMap, &materials, &mtl_iss_bad, &warn, &err);
+  // After failed reload, original materials must be preserved
+  TEST_CHECK(materials.size() == 1);
+  TEST_CHECK(materials[0].name == "matA");
+  TEST_CHECK(materials[0].diffuse_texname == "orig_diffuse.png");
+  TEST_CHECK(materials[0].diffuse[0] > 0.7);
+  TEST_CHECK(materials[0].shininess > 90.0);
+  TEST_CHECK(matMap.count("matA") == 1);
+  TEST_CHECK(matMap.count("matB") == 0);
+
+  // Step 3: Successful reload should replace old materials
+  const char *mtl_new =
+      "newmtl matC\n"
+      "Kd 0.1 0.9 0.1\n"
+      "map_Kd new_diffuse.jpg\n"
+      "Ns 10.0\n";
+  std::istringstream mtl_iss_new(mtl_new);
+  tinyobj::ReloadMtl(&matMap, &materials, &mtl_iss_new, &warn, &err);
+  TEST_CHECK(materials.size() == 1);
+  TEST_CHECK(materials[0].name == "matC");
+  TEST_CHECK(materials[0].diffuse_texname == "new_diffuse.jpg");
+  TEST_CHECK(materials[0].diffuse[1] > 0.8);
+  TEST_CHECK(materials[0].shininess < 20.0);
+  TEST_CHECK(matMap.count("matA") == 0);
+  TEST_CHECK(matMap.count("matC") == 1);
+}
+
 void test_empty_mtl_no_phantom_material() {
   const char *mtl_text = "# just a comment\n";
   std::istringstream mtl_iss(mtl_text);
@@ -4489,6 +4541,8 @@ TEST_LIST = {
     {"test_numeric_subnormal_values", test_numeric_subnormal_values},
     {"test_empty_mtl_no_phantom_material",
      test_empty_mtl_no_phantom_material},
+    {"test_reload_mtl_atomic_failure_preserves_old",
+     test_reload_mtl_atomic_failure_preserves_old},
     {"test_streamreader_not_copyable", test_streamreader_not_copyable},
     {"test_out_of_range_face_index", test_out_of_range_face_index},
     {"test_loadobjopt_typed_from_buffer", test_loadobjopt_typed_from_buffer},
